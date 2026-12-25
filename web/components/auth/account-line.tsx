@@ -25,6 +25,7 @@ export function AccountLine({
 }) {
   const me = useMe();
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
   const classes = cx("text-meta text-ink-2", className);
   if (me === null) {
     return (
@@ -36,16 +37,20 @@ export function AccountLine({
   if (me.email === null) return null;
   const signOut = async () => {
     setBusy(true);
-    try {
-      await authClient.signOut();
-    } catch {
-      // The cookie may already be gone; the login page says who is in either way.
+    setFailed(false);
+    // A refusal answers with `error`, a network failure rejects: either way the session is still
+    // open, and the login page would send the user straight back in.
+    const out = await authClient.signOut().then(({ error }) => !error, () => false);
+    if (out) {
+      navigate(ROUTES.login);
+      return;
     }
-    navigate(ROUTES.login);
+    setFailed(true);
+    setBusy(false);
   };
   return (
     <p className={classes} data-testid="account-line">
-      Sei dentro come <span className="text-ink">{me.email}</span>
+      Sei dentro come <span className="text-ink [overflow-wrap:anywhere]">{me.email}</span>
       {getAuthMode() === "atlas" ? (
         <>
           {" · "}
@@ -58,6 +63,11 @@ export function AccountLine({
           >
             Esci
           </button>
+          {failed ? (
+            <span role="alert" className="block text-error">
+              Non è stato possibile uscire. Riprova.
+            </span>
+          ) : null}
         </>
       ) : null}
     </p>
