@@ -43,6 +43,20 @@ describe("AccountLine", () => {
     expect(signOut).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["the server refuses", () => Promise.resolve({ error: { status: 500 } })],
+    ["the network drops", () => Promise.reject(new TypeError("Failed to fetch"))],
+  ])("stays on the page and says so when %s: the session is still open", async (_case, answer) => {
+    useMe.mockReturnValue(ME);
+    signOut.mockImplementationOnce(answer);
+    const navigate = vi.fn<(url: string) => void>();
+    render(<AccountLine navigate={navigate} />);
+    fireEvent.click(screen.getByRole("button", { name: "Esci" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Riprova");
+    expect(navigate).not.toHaveBeenCalled();
+    expect((screen.getByRole("button", { name: "Esci" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("with TripTracker's accounts only names the address: the sign-out is TripTracker's", () => {
     authMode.mockReturnValue("triptracker");
     useMe.mockReturnValue(ME);
