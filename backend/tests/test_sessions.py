@@ -23,6 +23,7 @@ from typing import Any, cast
 import httpx
 import pytest
 import structlog
+import time_machine
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -665,16 +666,17 @@ def test_brief_follows_the_contract() -> None:
 
 
 def test_brief_keeps_unicode_and_drops_nulls() -> None:
-    request = PlanRequest.model_validate(
-        {
-            "origin": "Bolzano",
-            "suggest_destination": True,
-            "destination_idea": "mare a novembre, volo diretto, città più calda",
-            "dates": {"month": "2026-11", "nights": 5},
-            "travelers": [{"kind": "adult"}],
-            "budget_eur": 900,
-        }
-    )
+    with time_machine.travel(dt.datetime(2026, 10, 12, 12, 0, tzinfo=ROME), tick=False):
+        request = PlanRequest.model_validate(
+            {
+                "origin": "Bolzano",
+                "suggest_destination": True,
+                "destination_idea": "mare a novembre, volo diretto, città più calda",
+                "dates": {"month": "2026-11", "nights": 5},
+                "travelers": [{"kind": "adult"}],
+                "budget_eur": 900,
+            }
+        )
     brief = build_brief(request, today=dt.date(2026, 10, 12))
     assert "città più calda" in brief
     assert "null" not in brief
@@ -1863,6 +1865,13 @@ async def test_a_failed_continue_gives_its_reservation_back(
     assert len(ceiling_planner.fake.created) == 1
 
 
+async def date_plans_in_october(session_factory: async_sessionmaker[AsyncSession]) -> None:
+    """A started plan's `created_at` is Postgres' real now(), outside the planner's fixed month."""
+    async with session_factory() as db:
+        await db.execute(update(PlanRecord).values(created_at=OCTOBER))
+        await db.commit()
+
+
 async def test_an_outage_does_not_eat_the_users_plans(quota_planner: Planner) -> None:
     """Michele, 2026-10-18: starts that failed before any session existed (502s) are not plans
     of the month; the next start after the outage is still admitted."""
@@ -1873,10 +1882,12 @@ async def test_an_outage_does_not_eat_the_users_plans(quota_planner: Planner) ->
         quota_planner.fake.fail_next("create_session", "api_unavailable")
         with pytest.raises(ManagedAgentsError):
             await start_plan(REQUEST, USER, services=quota_planner.services)
+    await date_plans_in_october(factory)
 
     plan_id = await start_plan(REQUEST, USER, services=quota_planner.services)
 
     assert (await load_plan(factory, plan_id)).status == PlanStatus.RUNNING.value
+    await date_plans_in_october(factory)
     # Now 3 plans (the ready one, the one that failed with a session, this one): the next is one
     # too many.
     with pytest.raises(QuotaReachedError) as caught:
